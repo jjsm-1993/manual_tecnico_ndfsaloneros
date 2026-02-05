@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Manual Técnico — NDF Saloneros App</title>
+  <link rel="stylesheet" href="assets/css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__title">Manual Técnico</span>
+      <span class="brand__subtitle">NDF Saloneros App (KalySalonerosApp)</span>
+    </div>
+    <div class="topbar__actions">
+      <button class="btn btn--ghost" id="toggleNav" aria-label="Mostrar/ocultar navegación">☰</button>
+      <a class="btn" href="#api">API</a>
+      <a class="btn" href="#pantallas">Pantallas</a>
+      <a class="btn" href="#datos">Modelos</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidenav" id="sidenav">
+      <div class="sidenav__section">
+        <div class="sidenav__title">Contenido</div>
+        <nav>
+          <a href="#intro">1. Introducción</a>
+          <a href="#stack">2. Stack y arquitectura</a>
+          <a href="#arranque">3. Arranque y configuración</a>
+          <a href="#seguridad">4. Consideraciones de seguridad</a>
+          <a href="#pantallas">5. Mapa de pantallas</a>
+          <a href="#api">6. Referencia de API</a>
+          <a href="#datos">7. Modelos y contratos</a>
+          <a href="#persistencia">8. Persistencia local (SQLite)</a>
+          <a href="#logs">9. Logs y diagnóstico</a>
+          <a href="#build">10. Build / distribución</a>
+        </nav>
+      </div>
+
+      <div class="sidenav__section">
+        <div class="sidenav__title">Endpoints</div>
+        <nav class="small">
+          <a href="#ep-validar">ValidarUsuarioApp</a>
+          <a href="#ep-saloneros">TraerSalonero</a>
+          <a href="#ep-areas">ObtenerAreas</a>
+          <a href="#ep-clasif">GetProductosClasifica</a>
+          <a href="#ep-subclasif">GetProductosSubClasifica</a>
+          <a href="#ep-productos">GetProductos</a>
+          <a href="#ep-vercuenta">VerCuenta</a>
+          <a href="#ep-cambiarnombre">CambiarNombreCliente</a>
+          <a href="#ep-pedidosmesa">TraerPedidosMesa</a>
+          <a href="#ep-registrarpedido">RegistrarPedido</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+
+      <section id="intro" class="section">
+        <h1>1. Introducción</h1>
+        <p>
+          <strong>NDF Saloneros App</strong> es una aplicación móvil (Android) desarrollada en <strong>.NET MAUI</strong> para operación en restaurantes.
+          La app consume un backend vía HTTP y permite: login de saloneros, sincronización del catálogo, selección de mesa/área, captura de productos,
+          creación/actualización de cuentas (pedidos), consulta de detalle y acciones operativas.
+        </p>
+        <div class="callout">
+          <strong>Dependencia crítica:</strong> la app no opera sin <em>Base URL</em> configurada (servidor local o nube). La Base URL se guarda en Preferences bajo la clave <code>urlBase</code>.
+        </div>
+      </section>
+
+      <section id="stack" class="section">
+        <h2>2. Stack y arquitectura</h2>
+        <ul>
+          <li><strong>.NET MAUI</strong> + XAML</li>
+          <li><strong>MVVM</strong> (Views / ViewModels / Models)</li>
+          <li><strong>CommunityToolkit.Mvvm</strong> (RelayCommand, ObservableObject)</li>
+          <li><strong>Newtonsoft.Json</strong> (serialización/deserialización)</li>
+          <li><strong>SQLite-net</strong> (persistencia local para catálogo y carrito)</li>
+          <li><strong>Polly</strong> (retry exponencial opcional en llamadas HTTP)</li>
+        </ul>
+
+        <h3>2.1 Servicio HTTP</h3>
+        <p>
+          Toda comunicación HTTP se canaliza por <code>Services/ApiService.cs</code> mediante métodos genéricos <code>GetAsync</code> y <code>PostAsync</code>.
+        </p>
+        <div class="grid">
+          <div class="card">
+            <div class="card__title">Timeout</div>
+            <div class="card__body"><code>30,000 ms</code> por request.</div>
+          </div>
+          <div class="card">
+            <div class="card__title">Retry</div>
+            <div class="card__body">Opcional: 3 reintentos con backoff exponencial (2^n segundos).</div>
+          </div>
+          <div class="card">
+            <div class="card__title">Certificados</div>
+            <div class="card__body">Se deshabilita la validación TLS (ver sección 4).</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="arranque" class="section">
+        <h2>3. Arranque y configuración</h2>
+        <h3>3.1 Base URL</h3>
+        <p>
+          La app obtiene la URL base desde <code>Preferences["urlBase"]</code> vía <code>Utilidades.ObtenerURLBase()</code>.
+          Esa URL se pasa como <code>customBaseAddress</code> al <code>ApiService</code>.
+        </p>
+
+        <h3>3.2 Limpieza de estado al iniciar</h3>
+        <p>
+          En el arranque se inicializa SQLite y se eliminan datos temporales (p. ej. carrito) para asegurar consistencia de sesión.
+        </p>
+
+        <div class="callout callout--warn">
+          <strong>Nota técnica:</strong> la limpieza automática implica que el “carrito” no persiste entre cierres/arranques si la app se reinicia.
+        </div>
+      </section>
+
+      <section id="seguridad" class="section">
+        <h2>4. Consideraciones de seguridad</h2>
+        <ul>
+          <li>
+            <strong>Validación TLS deshabilitada:</strong> <code>ServerCertificateCustomValidationCallback</code> retorna <code>true</code> en todas las llamadas.
+            Esto permite operar con certificados self-signed en LAN, pero <strong>reduce seguridad</strong> en entornos externos.
+          </li>
+          <li>
+            <strong>Autenticación:</strong> No se observa token Bearer en headers en <code>ApiService</code>. La sesión se basa en datos del usuario guardados en Preferences.
+          </li>
+          <li>
+            <strong>Datos sensibles:</strong> se almacena información de sesión en Preferences (usuario/contraseña según implementación de modelo <code>Salonero</code> y flujo de login).
+          </li>
+        </ul>
+      </section>
+
+      <section id="pantallas" class="section">
+        <h2>5. Mapa de pantallas (UI → ViewModel → Operación técnica)</h2>
+        <p>
+          Esta sección mapea cada pantalla clave con su propósito operativo y las acciones técnicas asociadas (API/persistencia).
+        </p>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.1 LoadingPage — Bienvenida</h3>
+            <p><strong>Objetivo:</strong> entrada inicial y cambio de idioma.</p>
+            <p><strong>Persistencia:</strong> idioma en <code>Preferences["idioma"]</code>.</p>
+          </div>
+          <img class="screen__img" src="assets/img/LoadingPage.jpeg" alt="LoadingPage" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.2 Modal selección de idioma</h3>
+            <p><strong>Objetivo:</strong> selección Español/Inglés.</p>
+            <p><strong>Impacto:</strong> afecta textos (PalabrasService) y formatos (fechas, etiquetas).</p>
+          </div>
+          <img class="screen__img" src="assets/img/Elegir idioma - LoadingPage.jpeg" alt="Elegir idioma" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.3 LoginPage — Sin servidor configurado</h3>
+            <p><strong>Comportamiento:</strong> bloquea acceso y redirige a Ajustes.</p>
+            <p><strong>Condición:</strong> <code>Utilidades.ObtenerURLBase()</code> vacío o nulo.</p>
+          </div>
+          <img class="screen__img" src="assets/img/Aviso ingresar url en Ajustes - LoginPage.jpeg" alt="Login sin servidor" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.4 AjustesPage — Configuración (LAN / Nube)</h3>
+            <p><strong>Objetivo:</strong> definir <em>Base URL</em> y parámetros operativos (p. ej. solicitar personas por mesa).</p>
+            <p><strong>Persistencia:</strong> <code>urlBase</code>, <code>cantidadPorMesa</code>, <code>pais</code>.</p>
+          </div>
+          <img class="screen__img" src="assets/img/Ajustes Page.jpeg" alt="Ajustes" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.5 Modal — IP servidor local</h3>
+            <p><strong>Input:</strong> IPv4 segmentada. Se compone la URL base (según lógica de Ajustes).</p>
+          </div>
+          <img class="screen__img" src="assets/img/Ingrese url local - Ajustes Page.jpeg" alt="IP local" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.6 Modal — Servidor en la nube</h3>
+            <p><strong>Input:</strong> dominio/URL (texto libre).</p>
+          </div>
+          <img class="screen__img" src="assets/img/Ingrese url nube - AjustesPage.jpeg" alt="Servidor nube" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.7 LoginPage — Operativo</h3>
+            <p><strong>ViewModel:</strong> <code>LoginViewModel</code></p>
+            <p><strong>API:</strong> <a href="#ep-saloneros">GET TraerSalonero</a> y <a href="#ep-validar">POST ValidarUsuarioApp</a>.</p>
+          </div>
+          <img class="screen__img" src="assets/img/LoginPage.jpeg" alt="Login" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.8 MenuPrincipalPage — Áreas y mesas</h3>
+            <p><strong>ViewModel:</strong> <code>MenuPrincipalViewModel</code></p>
+            <p><strong>API:</strong> <a href="#ep-areas">POST ObtenerAreas</a> (las mesas vienen embebidas por área).</p>
+          </div>
+          <img class="screen__img" src="assets/img/MenuPrincipalPage.jpeg" alt="Menu principal" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.9 Aviso — Catálogo no sincronizado</h3>
+            <p><strong>Condición:</strong> catálogo SQLite vacío (no hay productos descargados).</p>
+            <p><strong>Acción:</strong> navegar a <code>DownloadProductsPage</code>.</p>
+          </div>
+          <img class="screen__img" src="assets/img/Mensaje aviso catalogo - MenuPrincipalPage.jpeg" alt="Aviso catálogo" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.10 DownloadProductsPage — Sincronización</h3>
+            <p><strong>ViewModel:</strong> <code>DownloadProductsViewModel</code></p>
+            <p><strong>API:</strong> <a href="#ep-clasif">GET GetProductosClasifica</a>, <a href="#ep-subclasif">POST GetProductosSubClasifica</a>, <a href="#ep-productos">POST GetProductos</a>.</p>
+            <p><strong>Persistencia:</strong> se reconstruye SQLite (clasificaciones, subclasificaciones, productos, adicionales).</p>
+          </div>
+          <img class="screen__img" src="assets/img/DownloadProductosPage.jpeg" alt="Descarga productos" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.11 MesaSeleccionadaPage — Catálogo y captura</h3>
+            <p><strong>Fuente de datos:</strong> catálogo local (SQLite).</p>
+            <p><strong>Acciones:</strong> agregar productos al carrito; búsqueda; acceso a cuenta.</p>
+          </div>
+          <img class="screen__img" src="assets/img/MesaSeleccionadaPage.jpeg" alt="Mesa seleccionada" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.12 Modal — Buscar productos</h3>
+            <p><strong>Filtro:</strong> consulta sobre catálogo local (no API).</p>
+          </div>
+          <img class="screen__img" src="assets/img/Modal de Buscar Productos - MesaSeleccionadaPage.jpeg" alt="Buscar productos" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.13 ProductoSeleccionadoPage — Configuración del ítem</h3>
+            <p><strong>Entrada:</strong> cantidad, observación, extras, acompañamientos, términos.</p>
+            <p><strong>Persistencia:</strong> carrito SQLite.</p>
+          </div>
+          <img class="screen__img" src="assets/img/ProductoSeleccionadoPage.jpeg" alt="Producto seleccionado" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.14 ConfirmarOrdenPage — Confirmación y envío</h3>
+            <p><strong>API:</strong> <a href="#ep-registrarpedido">POST RegistrarPedido</a></p>
+            <p><strong>Backend (según logs):</strong> Procs <code>FAC_RegistraPedidosFCel2</code> y <code>LQS_RegistraPedidoDetF2</code>.</p>
+          </div>
+          <img class="screen__img" src="assets/img/ConfirmarPage.jpeg" alt="Confirmar orden" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.15 Confirmación — Cuenta creada</h3>
+            <p><strong>UX:</strong> permite volver a menú o crear nueva cuenta en la misma mesa.</p>
+          </div>
+          <img class="screen__img" src="assets/img/Cuenta creada.jpeg" alt="Cuenta creada" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.16 DetalleCuentaPage — Detalle y totales</h3>
+            <p><strong>API:</strong> <a href="#ep-vercuenta">POST VerCuenta</a> (proc: <code>FAC_TraePedidoDetImpCel2</code> según logs).</p>
+            <p><strong>Acciones API:</strong> <a href="#ep-cambiarnombre">CambiarNombreCliente</a> y re-uso de <a href="#ep-registrarpedido">RegistrarPedido</a> para agregar productos.</p>
+          </div>
+          <img class="screen__img" src="assets/img/DetalleCuentaPage.jpeg" alt="Detalle cuenta" data-zoom />
+        </div>
+
+        <div class="screen">
+          <div class="screen__meta">
+            <h3>5.17 Menú de opciones</h3>
+            <p><strong>Operaciones:</strong> sincronizar catálogo, cerrar sesión, logs, configuración, cambiar idioma.</p>
+          </div>
+          <img class="screen__img" src="assets/img/Menu Opciones - MenuPrincipalPage.jpeg" alt="Menú opciones" data-zoom />
+        </div>
+      </section>
+
+      <section id="api" class="section">
+        <h2>6. Referencia de API (muy detallada)</h2>
+        <p>
+          Todas las rutas observadas en el cliente cuelgan de <code>/homecontroller</code> y se consumen como <strong>JSON</strong>.
+          A continuación se listan los endpoints observados en el código, con parámetros exactos (nombres y tipos) y modelos relacionados.
+        </p>
+
+        <div class="callout">
+          <strong>Base URL:</strong> <code>Preferences["urlBase"]</code> → <code>Utilidades.ObtenerURLBase()</code> → <code>ApiService(customBaseAddress)</code>.
+        </div>
+
+        <h3>6.1 Convenciones de transporte</h3>
+        <ul>
+          <li><strong>Content-Type:</strong> <code>application/json</code> para POST.</li>
+          <li><strong>Timeout:</strong> 30s por request.</li>
+          <li><strong>Retry:</strong> cuando <code>applyRetryPolicy=true</code>, se reintenta 3 veces ante excepciones (no ante status 4xx/5xx) y se exige success con <code>EnsureSuccessStatusCode()</code>.</li>
+        </ul>
+
+        <!-- Endpoint blocks -->
+        <article class="endpoint" id="ep-validar">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/ValidarUsuarioApp</h3>
+            <span class="pill">Login</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>LoginPage</strong></li>
+                <li>ViewModel: <code>LoginViewModel.Verifica()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+              </ul>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "usuario": "string",   // login (ej: 'FULVIO')
+  "contrasena": "string" // password en claro
+}</code></pre>
+              <h4>Response (modelo: ResponseValida)</h4>
+              <pre><code class="lang-json">{
+  "usuario": "string|null",
+  "contrasena": "string|null",
+  "mensajeValidacion": "S | texto",
+  "codigoLocal": 123,
+  "nombreComercio": "string|null",
+  "modificarPrecios": "S|F|N|null",
+  "licencia": "string|null"
+}</code></pre>
+              <h4>Reglas de negocio en cliente</h4>
+              <ul>
+                <li><code>mensajeValidacion == "S"</code> ⇒ login exitoso y se persiste sesión (Preferences).</li>
+                <li><code>"La Aplicación ha sido bloqueada por falta de pago"</code> ⇒ se muestra error específico.</li>
+                <li><code>mensajeValidacion</code> contiene <code>"null"</code> ⇒ warning con texto devuelto.</li>
+              </ul>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>La app construye un objeto <code>Salonero</code> con: comercio, codigoLocal, modificaPrecios, urlBase, etc.</li>
+                <li>Se navega a <code>/menuPrincipal</code> en caso exitoso.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-saloneros">
+          <header class="endpoint__head">
+            <h3>GET /homecontroller/TraerSalonero</h3>
+            <span class="pill">Carga inicial</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>LoginPage</strong></li>
+                <li>Método: <code>LoginViewModel.CargarSaloneros()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+              </ul>
+              <h4>Request</h4>
+              <p>Sin body (GET).</p>
+              <h4>Response (modelo: List&lt;Salonero&gt;)</h4>
+              <p>La app deserializa una lista de saloneros. El modelo exacto depende de <code>Models/Salonero.cs</code>.</p>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>Si la lista llega vacía, la UI muestra estado de error (aunque el status sea 200).</li>
+                <li>Se registra en logs el endpoint completo y el JSON recibido.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-areas">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/ObtenerAreas</h3>
+            <span class="pill">Menú principal</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>MenuPrincipalPage</strong></li>
+                <li>ViewModel: <code>MenuPrincipalViewModel.ObtenerAreasRawAsync()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+              </ul>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "usuario": "string" // Login del salonero
+}</code></pre>
+              <h4>Response (modelo: List&lt;Areas&gt;)</h4>
+              <pre><code class="lang-json">[
+  {
+    "mesas": [
+      {
+        "numero": 1,
+        "numeroPedido": 123,
+        "tipo": "M",
+        "estado": "R|E|P|x",
+        "idCliente": "string|null",
+        "nombreCliente": "string|null",
+        "pedidos": 0,
+        "previaImpresa": "S|N",
+        "descripcionEstado": "string|null",
+        "isVisibleDescripcionEstado": true,
+        "tamanioNumero": 25
+      }
+    ],
+    "area": "AFUERA",
+    "descripcion": "string",
+    "seleccionado": false
+  }
+]</code></pre>
+              <h4>Reglas de UI</h4>
+              <ul>
+                <li><code>mesa.Pedidos == 0</code> ⇒ mesa disponible.</li>
+                <li><code>mesa.Pedidos == 1</code> ⇒ se muestra nombre cliente / número pedido.</li>
+                <li><code>mesa.Pedidos &gt; 1</code> ⇒ indicador “+ cuentas”.</li>
+                <li>Color de mesa se asigna por <code>mesa.Estado</code>: x/R/E/P.</li>
+              </ul>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>Las mesas no se consultan en endpoint separado: vienen embebidas en el payload por área.</li>
+                <li>La última área se persiste en <code>Preferences["ultima_area"]</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-clasif">
+          <header class="endpoint__head">
+            <h3>GET /homecontroller/GetProductosClasifica</h3>
+            <span class="pill">Sincronización</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>DownloadProductsPage</strong></li>
+                <li>ViewModel: <code>DownloadProductsViewModel.DescargarProductos()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+              </ul>
+              <h4>Request</h4>
+              <p>Sin body (GET).</p>
+              <h4>Response</h4>
+              <p>Lista de <code>Clasificacion</code>.</p>
+            </div>
+            <div>
+              <h4>Persistencia</h4>
+              <ul>
+                <li>Se inserta en SQLite como <code>ClasificacionSQLite</code>.</li>
+                <li>Si no hay clasificaciones ⇒ error y se borra todo el catálogo local.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-subclasif">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/GetProductosSubClasifica</h3>
+            <span class="pill">Sincronización</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "codigoLocal": 123,              // int
+  "codigoTipoClasificacion": 10    // int
+}</code></pre>
+              <h4>Response</h4>
+              <p>Lista de <code>Subclasificacion</code> (subcategorías).</p>
+            </div>
+            <div>
+              <h4>Persistencia</h4>
+              <ul>
+                <li>Se inserta como <code>SubclasificacionSQLite</code>.</li>
+                <li>Si la lista llega vacía, se continúa con la siguiente clasificación (no se considera error).</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-productos">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/GetProductos</h3>
+            <span class="pill">Sincronización</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "codigoLocal": 123,                 // int
+  "fecha": "2026-02-05T19:30:00Z",   // DateTime serializado por Newtonsoft
+  "modo": " ",                       // char (espacio)
+  "nombreProducto": "",              // string
+  "codigoTipoClasificacion": 10,      // int
+  "codigoTipoSubClasificacion": 20    // int
+}</code></pre>
+              <h4>Response (alto nivel)</h4>
+              <p>Lista de <code>Producto</code>. Cada producto puede traer <code>Adicionales</code>.</p>
+            </div>
+            <div>
+              <h4>Persistencia / Normalización</h4>
+              <ul>
+                <li>Producto ⇒ <code>ProductoSQLite</code> (incluye bandera <code>PoseeAdicionales</code>).</li>
+                <li>Adicionales se separan por <code>TipoAdicional</code>: <code>C</code>=Acompañamiento, <code>I</code>=Ingrediente, <code>T</code>=Término.</li>
+                <li>Tipo desconocido ⇒ se registra <em>Warning</em> en logs.</li>
+              </ul>
+              <div class="callout callout--info">
+                <strong>Marca de sincronización:</strong> la app guarda <code>Preferences["ultima_sync_utc"]</code> (ISO-8601) al finalizar con éxito.
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-vercuenta">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/VerCuenta</h3>
+            <span class="pill">Detalle de cuenta</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>DetalleCuentaPage</strong></li>
+                <li>ViewModel: <code>DetalleCuentaViewModel.CargarCuenta()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+                <li><strong>Proc reportado en logs:</strong> <code>FAC_TraePedidoDetImpCel2</code></li>
+              </ul>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "codigoLocal": 123,        // int
+  "numeroPedido": 456,       // int
+  "usuario": "string",      // login
+  "aplicaImpuesto": "S"     // char
+}</code></pre>
+              <h4>Response (modelo: List&lt;DetalleCuenta&gt;)</h4>
+              <pre><code class="lang-json">[
+  {
+    "linea": 1,
+    "nombre": "FILETE DE RES",
+    "cantidad": 1,
+    "observacion": "SIN SAL",
+    "estado": "R",
+    "requierePreparacion": "S",
+    "total": 14155.90,
+    "esExtra": "N",
+    "subTotal": 11508.86,
+    "iv": 1496.15,
+    "impS": 1150.89,
+    "codigoProducto": 1001
+  }
+]</code></pre>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>El cliente calcula sumatorias (subtotal/IVA/servicio/total) recorriendo el listado.</li>
+                <li>La impresión/previa se compone en texto (<code>concatenaTexto</code>) para compartir/imprimir.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-cambiarnombre">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/CambiarNombreCliente</h3>
+            <span class="pill">Edición</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>DetalleCuentaPage</strong></li>
+                <li>ViewModel: <code>DetalleCuentaViewModel.ActualizarNombreCliente()</code></li>
+                <li>Retry: <strong>No</strong></li>
+                <li>Proc reportado: <em>NO UTILIZA</em> (según mensaje construido en ViewModel).</li>
+              </ul>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "numeroPedido": 456,
+  "usuario": "string",
+  "nombreCliente": "string" // si vacío, usa (CLIENTE {numeroPedido})
+}</code></pre>
+              <h4>Response</h4>
+              <p>No hay modelo fuerte en el cliente; se evalúa por status code.</p>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>El cliente normaliza el nombre a MAYÚSCULA y aplica <code>CleanString</code>.</li>
+                <li>En caso de cierre, navega a menú principal o lista de pedidos según contexto.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-pedidosmesa">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/TraerPedidosMesa</h3>
+            <span class="pill">Múltiples cuentas</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantalla: <strong>PedidosMesaPage</strong></li>
+                <li>ViewModel: <code>PedidosMesaViewModel.CargarCuentasMesa()</code></li>
+                <li>Retry: <strong>Sí</strong></li>
+                <li><strong>Proc reportado en logs:</strong> <code>FAC_TraePedidosMesaF2</code></li>
+              </ul>
+              <h4>Request (JSON)</h4>
+              <pre><code class="lang-json">{
+  "codigoLocal": 123,
+  "numeroPedido": 456,
+  "usuario": "string",
+  "area": "string",
+  "mesa": 1,
+  "accion": " ",
+  "cantidad": 0,
+  "codigoProducto": 0,
+  "linea": 0,
+  "observacion": ""
+}</code></pre>
+              <h4>Response</h4>
+              <p>Lista de <code>PedidosMesa</code> (modelo en <code>Models/PedidosMesa.cs</code>). Se ajusta UI según estado y se formatean textos.</p>
+            </div>
+            <div>
+              <h4>Notas técnicas</h4>
+              <ul>
+                <li>Se reutilizan campos (accion/cantidad/codigoProducto/linea/observacion) para operaciones futuras (posible edición/acciones sobre líneas).</li>
+                <li>Se asigna color/descripcion de estado según <code>Estado</code> (x/R/E/P).</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="endpoint" id="ep-registrarpedido">
+          <header class="endpoint__head">
+            <h3>POST /homecontroller/RegistrarPedido</h3>
+            <span class="pill pill--primary">Comandar</span>
+          </header>
+          <div class="endpoint__grid">
+            <div>
+              <h4>Uso en app</h4>
+              <ul>
+                <li>Pantallas: <strong>ConfirmarOrdenPage</strong> y también reuso desde <strong>DetalleCuentaPage</strong> para agregar productos.</li>
+                <li>ViewModel: <code>ConfirmarOrdenViewModel.GuardarCambios()</code></li>
+                <li>Retry: <strong>No</strong></li>
+                <li><strong>Procs reportados en logs:</strong> <code>FAC_RegistraPedidosFCel2</code> y <code>LQS_RegistraPedidoDetF2</code></li>
+              </ul>
+              <h4>Request (JSON) — estructura exacta observada</h4>
+              <pre><code class="lang-json">{
+  "detalles": [
+    {
+      "Nombre": "string",
+      "CodigoProducto": 1001,
+      "Cantidad": 1.0,
+      "Observacion": "string",
+      "UsuarioRegistra": "string",
+      "FechaRegistra": "2026-02-05T19:30:00Z",
+      "Estado": "R",
+      "CodigosAcompanamiento": "1,2,3",
+      "CodigosIngredientes": "10,11",
+      "CodigoTermino": "5",
+      "CodigosExtras": "20,21",
+      "RequierePreparacion": "S" 
+    }
+  ],
+  "numeroMesa": 1,
+  "descripcion": "string",
+  "tipo": "M",
+  "direccion": "",
+  "telefono": "",
+  "usuarioRegistra": "string",
+  "fechaRegistra": "2026-02-05T19:30:00Z",
+  "codigoLocal": 123,
+  "area": "AFUERA",
+  "posicionX": 2,
+  "posicionY": 0,
+  "numeroPedido": 0,
+  "nombreCliente": "JOSE JOaQUIN SALAS" 
+}</code></pre>
+              <h4>Response (modelo: Response)</h4>
+              <pre><code class="lang-json">{
+  "isSuccess": true,
+  "message": "string|null",
+  "result": {},
+  "numeroPedido": 789,
+  "resulta": "string|null",
+  "claveElectronica": "string|null",
+  "consecutivoElectronico": "string|null"
+}</code></pre>
+            </div>
+            <div>
+              <h4>Efectos colaterales en cliente</h4>
+              <ul>
+                <li>Si la llamada es exitosa, se elimina el carrito completo: <code>DatabaseManager.DeleteAllCarrito()</code>.</li>
+                <li>Si la cuenta ya existía: regresa a DetalleCuentaPage con navegación parametrizada.</li>
+                <li>Si la cuenta era nueva: muestra modal “Cuenta creada” y habilita nueva cuenta en la misma mesa.</li>
+              </ul>
+              <div class="callout callout--warn">
+                <strong>Detalle crítico:</strong> algunos campos se envían como <em>char</em> (ej: <code>Estado</code>, <code>tipo</code>, <code>modo</code>, <code>aplicaImpuesto</code>). El backend debe tolerar serialización JSON de Newtonsoft.
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section id="datos" class="section">
+        <h2>7. Modelos y contratos (cliente)</h2>
+        <p>
+          Estos modelos existen explícitamente en <code>Models/</code>. En el manual técnico, son el contrato esperado del backend.
+          Abajo están los principales utilizados en endpoints y UI.
+        </p>
+
+        <details class="accordion" open>
+          <summary>7.1 ResponseValida (login)</summary>
+          <pre><code class="lang-cs">public class ResponseValida {
+  public string? Usuario { get; set; }
+  public string? Contrasena { get; set; }
+  public string? MensajeValidacion { get; set; }
+  public int CodigoLocal { get; set; }
+  public string? NombreComercio { get; set; }
+  public string? ModificarPrecios { get; set; }
+  public string? Licencia { get; set; }
+}</code></pre>
+        </details>
+
+        <details class="accordion">
+          <summary>7.2 Areas y Mesa (menú principal)</summary>
+          <pre><code class="lang-cs">public partial class Areas : BindableObject {
+  public List<Mesa>? Mesas { get; set; }
+  public string? Area { get; set; }
+  public string Descripcion { get; set; } = null!;
+  public bool Seleccionado { get; set; }
+  // Props UI ignoradas por JSON: ColorFondo, StrokeColor, etc.
+}
+
+public class Mesa {
+  public int Numero { get; set; }
+  public int NumeroPedido { get; set; }
+  public char Tipo { get; set; }
+  public char Estado { get; set; }
+  public string? IdCliente { get; set; }
+  public string? NombreCliente { get; set; }
+  public int Pedidos { get; set; }
+  public char PreviaImpresa { get; set; }
+  // ...props UI/descripcion
+}</code></pre>
+        </details>
+
+        <details class="accordion">
+          <summary>7.3 DetalleCuenta (ver cuenta)</summary>
+          <pre><code class="lang-cs">public class DetalleCuenta {
+  [JsonProperty("linea")] public int Linea { get; set; }
+  [JsonProperty("nombre")] public string? Nombre { get; set; }
+  [JsonProperty("cantidad")] public decimal Cantidad { get; set; }
+  [JsonProperty("observacion")] public string? Observacion { get; set; }
+  [JsonProperty("estado")] public char? Estado { get; set; }
+  [JsonProperty("requierePreparacion")] public char? RequierePreparacion { get; set; }
+  [JsonProperty("total")] public decimal Total { get; set; }
+  [JsonProperty("esExtra")] public char? EsExtra { get; set; }
+  [JsonProperty("subTotal")] public decimal SubTotal { get; set; }
+  [JsonProperty("iv")] public decimal IV { get; set; }
+  [JsonProperty("impS")] public decimal ImpS { get; set; }
+  [JsonProperty("codigoProducto")] public int CodigoProducto { get; set; }
+}</code></pre>
+        </details>
+
+        <details class="accordion">
+          <summary>7.4 Response (RegistrarPedido)</summary>
+          <pre><code class="lang-cs">public class Response {
+  public bool IsSuccess { get; set; }
+  public string? Message { get; set; }
+  public object? Result { get; set; }
+  public int NumeroPedido { get; set; }
+  public string? Resulta { get; set; }
+  public string? ClaveElectronica { get; set; }
+  public string? ConsecutivoElectronico { get; set; }
+}</code></pre>
+        </details>
+      </section>
+
+      <section id="persistencia" class="section">
+        <h2>8. Persistencia local (SQLite)</h2>
+        <p>
+          La base SQLite se crea en <code>FileSystem.AppDataDirectory</code> con nombre <code>app_autoservicio_ndf.db3</code>.
+          La inicialización ocurre en <code>DatabaseManager.InicializarBaseDatos()</code>.
+        </p>
+
+        <h3>8.1 Tablas (según DatabaseManager)</h3>
+        <ul>
+          <li><strong>Catálogo:</strong> <code>ClasificacionSQLite</code>, <code>SubclasificacionSQLite</code>, <code>ProductoSQLite</code>, <code>AdicionalAcompanamientoSQLite</code>, <code>AdicionalIngredienteSQLite</code>, <code>AdicionalTerminoSQLite</code></li>
+          <li><strong>Carrito:</strong> <code>ShoppingCartItemSQLite</code>, <code>CarritoAcompanamientoSQLite</code>, <code>CarritoIngredienteSQLite</code>, <code>CarritoTerminoSQLite</code></li>
+        </ul>
+
+        <div class="callout callout--info">
+          <strong>Patrón de uso:</strong> el catálogo se descarga (API) y se consume offline; el carrito se persiste localmente y se limpia al registrar pedido.
+        </div>
+      </section>
+
+      <section id="logs" class="section">
+        <h2>9. Logs y diagnóstico</h2>
+        <p>
+          La app registra eventos relevantes (inicio de sincronización, payloads enviados, respuestas, errores, stack traces) usando un componente de logging.
+          El menú de opciones incluye una sección <strong>Logs</strong> para soporte.
+        </p>
+        <ul>
+          <li>Errores de red y JSON se distinguen (NetworkError / JsonError / UnexpectedError).</li>
+          <li>Se incluyen metadatos como: método API, request data y proc(s) asociados (cuando el ViewModel lo reporta).</li>
+        </ul>
+      </section>
+
+      <section id="build" class="section">
+        <h2>10. Build / distribución</h2>
+        <p>
+          El repositorio incluye un archivo de referencia para generación de APK. La app reporta versión visible en UI (ej: 1.7).
+          Para pipeline profesional se recomienda automatizar firma y versionado, pero este manual se centra en el comportamiento observado del cliente.
+        </p>
+      </section>
+
+      <footer class="footer">
+        <div>Manual Técnico — NDF Saloneros App</div>
+        <div class="muted">Generado a partir del código cliente (KalySalonerosApp) y capturas de pantalla provistas.</div>
+      </footer>
+
+    </main>
+  </div>
+
+  <div class="imgmodal" id="imgmodal" aria-hidden="true">
+    <div class="imgmodal__backdrop" id="imgmodalBackdrop"></div>
+    <figure class="imgmodal__figure">
+      <img id="imgmodalImg" alt="" />
+      <figcaption class="imgmodal__caption" id="imgmodalCaption"></figcaption>
+      <button class="imgmodal__close" id="imgmodalClose" aria-label="Cerrar">✕</button>
+    </figure>
+  </div>
+
+  <script src="assets/js/script.js"></script>
+</body>
+</html>
